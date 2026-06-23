@@ -1,0 +1,106 @@
+version: '3.8'
+
+services:
+  deltasabaa-db:
+    image: postgres:16-alpine
+    container_name: deltasabaa_postgres_node
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-sabaa_admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD required}
+      POSTGRES_DB: ${DB_NAME:-DeltaSabaaCore}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - sabaa-tactical-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    security_opt:
+      - no-new-privileges:true
+
+  deltasabaa-api:
+    build:
+      context: ./src/DeltaSabaa.Engine
+      dockerfile: Dockerfile
+    container_name: deltasabaa_backend_api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Production}
+      - ConnectionStrings__DefaultConnection=Host=deltasabaa-db;Port=5432;Database=${DB_NAME:-DeltaSabaaCore};Username=${DB_USER:-sabaa_admin};Password=${DB_PASSWORD};SSL Mode=Require;Trust Server Certificate=true;
+      - Jwt__Issuer=${JWT_ISSUER:-deltasabaa-auth}
+      - Jwt__Audience=${JWT_AUDIENCE:-deltasabaa-api}
+      - Jwt__Secret=${JWT_SECRET:?JWT_SECRET required}
+      - Cors__AllowedOrigins__0=http://localhost:3000
+    depends_on:
+      deltasabaa-db:
+        condition: service_healthy
+    networks:
+      - sabaa-tactical-net
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  deltasabaa-ui:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: deltasabaa_frontend_ui
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      - deltasabaa-api
+    networks:
+      - sabaa-tactical-net
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  pgdata:
+    driver: local
+
+networks:
+  sabaa-tactical-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
